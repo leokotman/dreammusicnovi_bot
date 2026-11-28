@@ -7,8 +7,8 @@ module.exports = {
   moduleFileExtensions: ["ts", "js", "json"],
   collectCoverageFrom: [
     "src/**/*.ts",
-    "!src/index.ts",
-    "!src/bot.ts",
+    "api/website/**/*.ts",
+    "api/webhook.ts",
     "!src/config/env.ts",
     "!src/storage.ts",
     "!src/content/migration.ts",
