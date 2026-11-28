@@ -24,6 +24,13 @@ describe("Start orchestration", () => {
     await expect(service.start("invalid", message)).rejects.toThrow("invalid-pairing-input");
     expect(website.reserve).not.toHaveBeenCalled();
   });
+  it("reserves and binds a Start-only attempt without generating a code", async () => {
+    const direct = attempt.replace("dmn1_", "dmn2_");
+    expect(await service.start(direct, message)).toBe("");
+    const candidate = { attempt: direct, userId: "123", username: "example_user" };
+    expect(website.reserve).toHaveBeenCalledWith(candidate);
+    expect(website.bind).toHaveBeenCalledWith(candidate, grant);
+  });
   it("never returns a code after reserve, grant, bind or final revocation checks fail", async () => {
     website.reserve.mockRejectedValueOnce(new Error("expired"));
     await expect(service.start(attempt, message)).rejects.toThrow("expired"); expect(consent.candidate).not.toHaveBeenCalled();

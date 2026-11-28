@@ -1,11 +1,12 @@
 import { ATTEMPT_LIFETIME_MS, MAX_CLOCK_SKEW_MS } from "./timing";
 import type { ConsentGrant } from "./consent";
+import { DIRECT_PAIRING_PREFIX } from "./protocol";
 
 export interface Candidate {
   attempt: string;
   userId: string;
   username: string;
-  codeHash: string;
+  codeHash?: string;
 }
 
 function parseTimestamp(value: string): Date {
@@ -19,12 +20,12 @@ function parseTimestamp(value: string): Date {
 export class CandidateClient {
   constructor(private url: string, private secret: string, private botId: string) {}
 
-  private async request(body: object): Promise<Record<string, unknown>> {
+  private async request(body: Candidate & { phase: string; consent?: ConsentGrant }): Promise<Record<string, unknown>> {
     try {
       const response = await fetch(this.url, {
         method: "POST", redirect: "error", signal: AbortSignal.timeout(5000),
         headers: { authorization: `Bearer ${this.secret}`, "content-type": "application/json" },
-        body: JSON.stringify({ version: 1, botId: this.botId, ...body }),
+        body: JSON.stringify({ version: this.version(body), botId: this.botId, ...body }),
       });
       if (!response.ok || !response.body) throw new Error();
       const reader = response.body.getReader();
@@ -45,9 +46,13 @@ export class CandidateClient {
     } catch { throw new Error("pairing-callback-unavailable"); }
   }
 
+  private version(candidate: Candidate) {
+    return candidate.attempt.startsWith(DIRECT_PAIRING_PREFIX) ? 2 : 1;
+  }
+
   async reserve(candidate: Candidate): Promise<{ createdAt: Date; expiresAt: Date }> {
     const result = await this.request({ phase: "reserve", ...candidate });
-    if (Object.keys(result).sort().join() !== "createdAt,expiresAt,version" || result.version !== 1 ||
+    if (Object.keys(result).sort().join() !== "createdAt,expiresAt,version" || result.version !== this.version(candidate) ||
         typeof result.expiresAt !== "string" || typeof result.createdAt !== "string") throw new Error("invalid-pairing-response");
     const createdAt = parseTimestamp(result.createdAt);
     const expiresAt = parseTimestamp(result.expiresAt);
@@ -68,7 +73,7 @@ export class CandidateClient {
 
   async bind(candidate: Candidate, consent: ConsentGrant): Promise<void> {
     const result = await this.request({ phase: "bind", ...candidate, consent });
-    if (Object.keys(result).sort().join() !== "registered,version" || result.version !== 1 || result.registered !== true)
+    if (Object.keys(result).sort().join() !== "registered,version" || result.version !== this.version(candidate) || result.registered !== true)
       throw new Error("invalid-pairing-response");
   }
 }

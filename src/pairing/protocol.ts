@@ -1,11 +1,12 @@
 import { createHash, createHmac } from "node:crypto";
 
 export const PAIRING_PREFIX = "dmn1_";
+export const DIRECT_PAIRING_PREFIX = "dmn2_";
 const USERNAME = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
 
 /** Canonical encoding prevents aliases for one attempt bypassing deduplication. */
 export function validAttempt(value: unknown): value is string {
-  if (typeof value !== "string" || !/^dmn1_[A-Za-z0-9_-]{43}$/.test(value)) return false;
+  if (typeof value !== "string" || !/^dmn[12]_[A-Za-z0-9_-]{43}$/.test(value)) return false;
   const encoded = value.slice(PAIRING_PREFIX.length);
   return Buffer.from(encoded, "base64url").toString("base64url") === encoded;
 }
