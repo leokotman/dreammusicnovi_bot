@@ -91,6 +91,7 @@ describe("main.menu", () => {
     const before = { ...process.env };
     try {
       process.env.WEBSITE_PAIRING_ENABLED = "true"; process.env.WEBSITE_DELIVERY_ENABLED = "true";
+      expect(getMainMenu().reply_markup.inline_keyboard.at(-2)?.[0]).toMatchObject({ text: "Подключить сайт", callback_data: "website_connect" });
       expect(getMainMenu().reply_markup.inline_keyboard.at(-1)?.[0]).toMatchObject({ text: "Отключить сайт", callback_data: "website_disconnect" });
     } finally { process.env = before; }
   });

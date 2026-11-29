@@ -1,5 +1,5 @@
 import type { Context } from "telegraf";
-import { pairingMiddleware, DISCONNECT } from "../handlers";
+import { pairingMiddleware, CONNECT, DISCONNECT } from "../handlers";
 const attempt = "dmn1_" + Buffer.alloc(32, 1).toString("base64url");
 describe("authenticated Telegram pairing middleware", () => {
   const revoke = jest.fn(), start = jest.fn(), next = jest.fn();
@@ -7,12 +7,44 @@ describe("authenticated Telegram pairing middleware", () => {
   const handle = pairingMiddleware(deps);
   function ctx(text?: string, overrides: object = {}): Context {
     return { update: { update_id: 100 }, from: { id: 123, is_bot: false, username: "example_user" }, chat: { id: 123, type: "private" },
-      botInfo: { username: "example_bot" }, message: text === undefined ? undefined : { text }, reply: jest.fn().mockResolvedValue(undefined),
+      botInfo: { id: 999, username: "example_bot" }, message: text === undefined ? undefined : { text }, reply: jest.fn().mockResolvedValue(undefined),
       answerCbQuery: jest.fn().mockResolvedValue(undefined), ...overrides } as unknown as Context;
   }
   beforeEach(() => { jest.resetAllMocks(); deps.enabled.mockReturnValue(true); deps.deliveryEnabled.mockReturnValue(true); revoke.mockResolvedValue(true); start.mockResolvedValue("123456"); });
   it.each([undefined, "/start", "/start other", "/help", "question", "/start@different_bot " + attempt, "/disconnect@different_bot"])("preserves ordinary bot interaction: %s", async text => {
     await handle(ctx(text), next); expect(next).toHaveBeenCalledTimes(1); expect(start).not.toHaveBeenCalled(); expect(revoke).not.toHaveBeenCalled();
+  });
+  it("connects a valid direct code from the matching private chat", async () => {
+    const direct = attempt.replace("dmn1_", "dmn2_");
+    const context = ctx("/connect@EXAMPLE_BOT " + direct);
+    await handle(context, next);
+    expect(start).toHaveBeenCalledWith(direct, { from: context.from, chat: context.chat });
+    expect(context.reply).toHaveBeenCalledWith(expect.stringContaining("Telegram подключён"));
+    expect(next).not.toHaveBeenCalled();
+  });
+  it("offers the same paste prompt from the menu and plain /connect", async () => {
+    const button = ctx(undefined, { update: { update_id: 100, callback_query: { data: CONNECT } } });
+    await handle(button, next);
+    expect(button.answerCbQuery).toHaveBeenCalled();
+    const command = ctx("/connect");
+    await handle(command, next);
+    const [[prompt, options]] = (command.reply as jest.Mock).mock.calls;
+    expect(options).toEqual({ reply_markup: { force_reply: true } });
+    expect(button.reply).toHaveBeenCalledWith(prompt, options);
+    const direct = attempt.replace("dmn1_", "dmn2_");
+    const reply = ctx(direct, { message: { text: direct, reply_to_message: { from: { id: 999 }, text: prompt } } });
+    await handle(reply, next);
+    expect(start).toHaveBeenCalledWith(direct, { from: reply.from, chat: reply.chat });
+    expect(next).not.toHaveBeenCalled();
+  });
+  it("rejects invalid codes and pairing from groups before the website callback", async () => {
+    const invalid = ctx("/connect invalid");
+    await handle(invalid, next);
+    expect(invalid.reply).toHaveBeenCalledWith(expect.stringContaining("недействительна"));
+    const group = ctx("/connect " + attempt, { chat: { id: 123, type: "group" } });
+    await handle(group, next);
+    expect(group.reply).toHaveBeenCalledWith(expect.stringContaining("только в личном"));
+    expect(start).not.toHaveBeenCalled();
   });
   it("ignores invalid update IDs, nontext messages and unrelated callbacks", async () => {
     for (const update_id of [-1, 1.1, undefined]) await handle(ctx("/disconnect", { update: { update_id } }), next);
