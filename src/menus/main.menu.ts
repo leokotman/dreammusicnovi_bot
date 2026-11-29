@@ -1,5 +1,5 @@
 import { pairingEnabled } from "../pairing/config";
-import { DISCONNECT } from "../pairing/handlers";
+import { CONNECT, DISCONNECT } from "../pairing/handlers";
 import { Markup } from "telegraf";
 import {
   getVisibleSectionIds,
@@ -31,7 +31,10 @@ export function getMainMenu() {
     const callbackData = SECTION_CALLBACK[id] ?? `${MAIN_CUSTOM_PREFIX}${id}`;
     return [Markup.button.callback(num + label, callbackData)];
   });
-  if (pairingEnabled()) buttons.push([Markup.button.callback("Отключить сайт", DISCONNECT)]);
+  if (pairingEnabled()) buttons.push(
+    [Markup.button.callback("Подключить сайт", CONNECT)],
+    [Markup.button.callback("Отключить сайт", DISCONNECT)],
+  );
   return Markup.inlineKeyboard(buttons);
 }
 

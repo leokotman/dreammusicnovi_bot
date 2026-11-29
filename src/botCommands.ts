@@ -1,7 +1,7 @@
 import { pairingEnabled } from "./pairing/config";
 /**
  * Bot menu commands via setMyCommands (https://core.telegram.org/bots/api#setmycommands).
- * Default scope shows /start and /help, plus gated /disconnect. Admins also get /admin via scope "chat".
+ * Default scope shows /start and /help, plus gated /connect and /disconnect. Admins also get /admin via scope "chat".
  */
 
 export type BotCommand = { command: string; description: string };
@@ -17,7 +17,11 @@ const USER_COMMANDS: BotCommand[] = [
 ];
 
 function userCommands(): BotCommand[] {
-  return pairingEnabled() ? [...USER_COMMANDS, { command: "disconnect", description: "Отключить сайт" }] : USER_COMMANDS;
+  if (!pairingEnabled()) return USER_COMMANDS;
+  return [...USER_COMMANDS,
+    { command: "connect", description: "Подключить сайт" },
+    { command: "disconnect", description: "Отключить сайт" },
+  ];
 }
 function adminCommands(): BotCommand[] {
   return [...userCommands(), { command: "admin", description: "Админ-панель" }];

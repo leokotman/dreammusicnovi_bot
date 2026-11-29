@@ -34,6 +34,7 @@ async function call(env, operation, body) {
         // Workers support manual/follow only; reject 3xx below without forwarding credentials.
         body: JSON.stringify(body), signal: AbortSignal.timeout(20000), redirect: "manual",
     });
+    console.info("[telegram-bot-worker] callback", { operation, status: response.status, jobId: body.jobId ?? null });
     if (!response.ok)
         throw new Error("processing-unavailable");
     return await response.json();
