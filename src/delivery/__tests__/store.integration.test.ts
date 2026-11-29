@@ -78,6 +78,7 @@ integration('isolated PostgreSQL delivery transactions', () => {
     expect(
       (await pool.query('SELECT payload FROM website_delivery_events')).rows,
     ).toEqual([{ payload: event }]);
+    await pool.query(readFileSync(path.resolve(__dirname, "../../../migrations/004_website_link_disconnect.sql"), "utf8"));
     store = new DeliveryStore(pool);
   });
   beforeEach(async () => {
@@ -427,7 +428,7 @@ integration('isolated PostgreSQL delivery transactions', () => {
     expect((await store.status(event.eventId)).state).toBe('cancelled');
   });
 
-  it('fences modern queued grants after revocation and keeps cancellation across recovery and reconnect', async () => {
+  it.each(['website', 'telegram'])('fences queued grants after %s disconnect and keeps cancellation across recovery and reconnect', async (source) => {
     const service = new DeliveryService(store, {
       ...config,
       adminIds: [event.telegramUserId],
@@ -441,7 +442,8 @@ integration('isolated PostgreSQL delivery transactions', () => {
     await service.consent.activate(grant);
     const modern = { ...event, consent: grant };
     await service.accept(modern);
-    await service.consent.revoke(event.telegramUserId, 10);
+    if (source === 'website') await service.consent.disconnectGrant(grant);
+    else await service.consent.revoke(event.telegramUserId, 10, true);
     (send as jest.Mock).mockResolvedValueOnce({
       error: 'temporary',
       retrySeconds: 1,

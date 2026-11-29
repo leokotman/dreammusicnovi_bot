@@ -15,6 +15,24 @@ describe("Cloudflare delivery consumer", () => {
   function request(value: unknown = { version: 1, jobId: event.eventId }, headers: Record<string, string> = {}) {
     return new Request("https://worker.example.test/publish", { method: "POST", headers: { authorization: `Bearer ${env.PUBLISH_SECRET}`, ...headers }, body: JSON.stringify(value) });
   }
+  it("logs a retry with its validated job ID, stage and HTTP status", async () => {
+    const logger = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      fetchMock.mockResolvedValueOnce(new Response("private response", { status: 403 }))
+        .mockRejectedValueOnce(new DOMException("private timeout details", "TimeoutError"));
+      const first = message({ version: 1, jobId: event.eventId });
+      const second = message({ version: 1, jobId: event.eventId });
+      await worker.queue({ messages: [first, second] }, env);
+      expect(logger.mock.calls).toEqual([
+        ["telegram-queue-retry", { worker: "bot", stage: "process-request", jobId: event.eventId, status: 403, failure: "failed" }],
+        ["telegram-queue-retry", { worker: "bot", stage: "process-request", jobId: event.eventId, failure: "timeout" }],
+      ]);
+      expect(first.retry).toHaveBeenCalledWith({ delaySeconds: 60 });
+      expect(second.retry).toHaveBeenCalledWith({ delaySeconds: 60 });
+    } finally {
+      logger.mockRestore();
+    }
+  });
   it("authenticates and publishes opaque references only", async () => {
     expect((await worker.fetch(request(), env)).status).toBe(202);
     expect(send).toHaveBeenCalledWith({ version: 1, jobId: event.eventId }, { delaySeconds: 0 });

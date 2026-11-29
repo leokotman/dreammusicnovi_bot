@@ -38,12 +38,41 @@ integration("durable pairing consent (PostgreSQL)", () => {
     await pool.query(readFileSync(path.resolve(__dirname, "../../../migrations/002_website_consent.sql"), "utf8"));
     expect((await pool.query("SELECT * FROM website_deliveries")).rows).toEqual(before.rows);
     expect((await pool.query("SELECT * FROM website_delivery_events")).rows).toMatchObject([{ id: eventId, payload: { synthetic: true } }]);
+    await pool.query(readFileSync(path.resolve(__dirname, "../../../migrations/004_website_link_disconnect.sql"), "utf8"));
     store = new ConsentStore(pool);
   });
   beforeEach(async () => {
     await pool.query("TRUNCATE website_consent_revocations,website_consent_grants,website_consent_users");
   });
   afterAll(async () => { if (pool) await pool.end(); });
+
+  it("fences the exact website grant, distinguishes blocks, and records explicit Telegram disconnects", async () => {
+    const first = await createCandidate(user, hash(), expiry());
+    const second = await createCandidate(user, hash(), expiry());
+    await store.activate(first);
+    await store.activate(second);
+    expect(await store.allows(user, first)).toBe(true);
+    await store.disconnectGrant(first);
+    await store.disconnectGrant(first);
+    expect(await store.isDisconnected(first)).toBe(true);
+    expect(await store.allows(user, first)).toBe(false);
+    expect(await store.isDisconnected(second)).toBe(false);
+    expect(await store.allows(user, second)).toBe(true);
+    await expect(store.activate(first)).rejects.toThrow("grant-unavailable");
+    await store.blockedDelivery(user, first);
+    expect(await store.allows(user, second)).toBe(true);
+    await store.revoke(user, 101);
+    expect(await store.allows(user, second)).toBe(false);
+    expect(await store.isDisconnected(second)).toBe(false);
+    await store.revoke(user, 102, true);
+    expect(await store.isDisconnected(second)).toBe(true);
+    await pastRevocationWindow();
+    const fresh = await createCandidate(user, hash(), expiry());
+    await store.activate(fresh);
+    expect(await store.revoke(user, 102, true)).toBe(false);
+    expect(await store.isDisconnected(fresh)).toBe(false);
+    expect(await store.allows(user, fresh)).toBe(true);
+  });
 
   it("separates candidate from activated consent and permits idempotent activation", async () => {
     const attempt = hash();

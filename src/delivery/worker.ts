@@ -38,12 +38,13 @@ async function authorized(header: string | null, secret: string): Promise<boolea
   return crypto.subtle.verify("HMAC", key, signature, bytes.encode(header));
 }
 
-async function call(env: WorkerEnv, operation: string, body: unknown) {
+async function call(env: WorkerEnv, operation: "process" | "recover", body: unknown, diagnostic: { status?: number }) {
   const response = await fetch(`${env.BOT_BASE_URL}/api/website/enrollment-confirmations/${operation}`, {
     method: "POST", headers: { authorization: `Bearer ${env.EXECUTION_SECRET}`, "content-type": "application/json" },
     // Workers support manual/follow only; reject 3xx below without forwarding credentials.
     body: JSON.stringify(body), signal: AbortSignal.timeout(20000), redirect: "manual",
   });
+  if (!response.ok) diagnostic.status = response.status;
   if (!response.ok) throw new Error("processing-unavailable");
   return await response.json() as Record<string, unknown>;
 }
@@ -79,32 +80,52 @@ export default {
       if (!("jobId" in parsed) || typeof delaySeconds !== "number" || !Number.isInteger(delaySeconds) || delaySeconds < 0 || delaySeconds > 43200) return reply(400);
       await env.DELIVERY_QUEUE.send(parsed, { delaySeconds });
       return reply(202);
-    } catch { return reply(503); }
+    } catch {
+      console.error("telegram-queue-publish-failed", { worker: "bot" });
+      return reply(503);
+    }
   },
 
   async queue(batch: { messages: QueueMessage[] }, env: WorkerEnv): Promise<void> {
     for (const message of batch.messages) {
+      const diagnostic: { worker: string; stage: string; jobId?: string; status?: number } = {
+        worker: "bot", stage: "configuration",
+      };
       try {
         enabled(env);
+        diagnostic.stage = "decode-task";
         const parsed = task(message.body);
         if ("jobId" in parsed) {
-          const result = await call(env, "process", { jobId: parsed.jobId });
+          diagnostic.jobId = parsed.jobId;
+          diagnostic.stage = "process-request";
+          const result = await call(env, "process", { jobId: parsed.jobId }, diagnostic);
+          diagnostic.stage = "process-response";
           if (result.pending === false) message.ack();
           else if (result.pending === true && typeof result.retryAfterSeconds === "number" && Number.isFinite(result.retryAfterSeconds)) {
             // Republish before acknowledgement: unfinished work does not consume
             // the transport failure retry budget during normal delivery waits.
+            diagnostic.stage = "republish";
             await env.DELIVERY_QUEUE.send(parsed, { delaySeconds: Math.max(1, Math.min(43200, Math.ceil(result.retryAfterSeconds))) });
             message.ack();
           } else throw new Error("invalid-processing-response");
         } else {
-          const result = await call(env, "recover", { after: parsed.recoverAfter });
+          diagnostic.stage = "recover-request";
+          const result = await call(env, "recover", { after: parsed.recoverAfter }, diagnostic);
+          diagnostic.stage = "recover-response";
           if (result.nextCursor !== null) {
             if (typeof result.nextCursor !== "string" || !uuid.test(result.nextCursor)) throw new Error("invalid-recovery-response");
+            diagnostic.stage = "republish-recovery";
             await env.DELIVERY_QUEUE.send({ version: 1, recoverAfter: result.nextCursor });
           }
           message.ack();
         }
-      } catch { message.retry({ delaySeconds: 60 }); }
+      } catch (error) {
+        // Fetch and queue exceptions can contain URLs or provider data. Log only
+        // trusted stage names, numeric HTTP status and validated job UUIDs.
+        const failure = (error instanceof Error || error instanceof DOMException) && error.name === "TimeoutError" ? "timeout" : "failed";
+        console.error("telegram-queue-retry", { ...diagnostic, failure });
+        message.retry({ delaySeconds: 60 });
+      }
     }
   },
 

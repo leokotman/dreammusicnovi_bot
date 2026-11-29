@@ -5,7 +5,7 @@ import { DeliveryService } from "../service";
 import { config, event } from "./fixtures";
 
 describe("authenticated website API", () => {
-  const active = { consent: { activate: jest.fn(), allows: jest.fn() }, store: { limit: jest.fn(), status: jest.fn() }, accept: jest.fn(), process: jest.fn(), recover: jest.fn() };
+  const active = { consent: { activate: jest.fn(), allows: jest.fn(), isDisconnected: jest.fn(), disconnectGrant: jest.fn() }, store: { limit: jest.fn(), status: jest.fn() }, accept: jest.fn(), process: jest.fn(), recover: jest.fn() };
   const getService = jest.fn(() => active as unknown as DeliveryService);
   let response: { setHeader: jest.Mock; status: jest.Mock; json: jest.Mock };
   beforeEach(() => {
@@ -79,6 +79,26 @@ describe("authenticated website API", () => {
     expect(response.setHeader).toHaveBeenCalledWith("Retry-After", "60");
     jest.clearAllMocks();
     expect((await call("accept", {}, () => { throw new ApiError(503, "delivery-disabled"); })).body).toEqual({ error: "delivery-disabled" });
+  });
+  it("correlates unexpected bot processing failures without logging exception content", async () => {
+    const logger = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      active.process.mockRejectedValueOnce(new Error("private database error"));
+      expect((await call("process")).status).toBe(503);
+      expect(logger.mock.calls).toEqual([["telegram-bot-api-failed", {
+        operation: "process", stage: "execute", jobId: event.eventId,
+      }]]);
+    } finally { logger.mockRestore(); }
+  });
+  it("authenticates exact-grant link status and disconnect operations", async () => {
+    const grant = { id: event.eventId, userId: event.telegramUserId, generation: "0" };
+    expect((await call("link-disconnect", { headers: {} })).status).toBe(401);
+    expect((await call("link-status", { body: { consent: { ...grant, generation: "-1" } } })).status).toBe(400);
+    active.consent.isDisconnected.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    expect((await call("link-status", { body: { consent: grant } })).body).toEqual({ version: 1, disconnected: false });
+    expect(active.consent.disconnectGrant).not.toHaveBeenCalled();
+    expect((await call("link-disconnect", { body: { consent: grant } })).body).toEqual({ version: 1, disconnected: true });
+    expect(active.consent.disconnectGrant).toHaveBeenCalledWith(grant);
   });
   it("authenticates consent interfaces and activates only the exact durable grant", async () => {
     const grant = { id: event.eventId, userId: event.telegramUserId, generation: "0" };

@@ -85,7 +85,7 @@ export class ConsentStore {
       if (generation !== grant.generation) throw new ApiError(409, "consent-revoked");
       const result = await client.query(`UPDATE website_consent_grants
         SET activated_at=coalesce(activated_at,now())
-        WHERE id=$1 AND user_id=$2 AND generation=$3 AND expires_at>now() RETURNING id`,
+        WHERE id=$1 AND user_id=$2 AND generation=$3 AND expires_at>now() AND disconnected_at IS NULL RETURNING id`,
       [grant.id, grant.userId, grant.generation]);
       if (!result.rowCount) throw new ApiError(409, "grant-unavailable");
     });
@@ -98,7 +98,7 @@ export class ConsentStore {
       const result = await this.pool.query(`SELECT 1 FROM website_consent_grants g
         JOIN website_consent_users u ON u.user_id=g.user_id
         WHERE g.id=$1 AND g.user_id=$2 AND g.generation=$3
-        AND u.generation=g.generation AND g.activated_at IS NOT NULL`,
+        AND u.generation=g.generation AND g.activated_at IS NOT NULL AND g.disconnected_at IS NULL`,
       [grant.id, userId, grant.generation]);
       return !!result.rowCount;
     }
@@ -108,6 +108,20 @@ export class ConsentStore {
     return !result.rowCount;
   }
 
+  async disconnectGrant(grant: ConsentGrant): Promise<void> {
+    await this.pool.query(`UPDATE website_consent_grants SET disconnected_at=coalesce(disconnected_at,now())
+      WHERE id=$1 AND user_id=$2 AND generation=$3`, [grant.id, grant.userId, grant.generation]);
+  }
+
+  async isDisconnected(grant: ConsentGrant): Promise<boolean> {
+    const result = await this.pool.query(`SELECT 1 FROM website_consent_grants g
+      JOIN website_consent_users u ON u.user_id=g.user_id
+      WHERE g.id=$1 AND g.user_id=$2 AND g.generation=$3
+      AND (g.disconnected_at IS NOT NULL OR g.generation < u.disconnect_generation)`,
+    [grant.id, grant.userId, grant.generation]);
+    return !!result.rowCount;
+  }
+
   /** A definitive blocked send fences its original authorization, never a later reconnection. */
   async blockedDelivery(userId: string, grant?: ConsentGrant): Promise<void> {
     return this.transaction(async client => {
@@ -115,7 +129,7 @@ export class ConsentStore {
       if (grant) {
         if (grant.userId !== userId || grant.generation !== generation) return;
         const active = await client.query(`SELECT 1 FROM website_consent_grants
-          WHERE id=$1 AND user_id=$2 AND generation=$3 AND activated_at IS NOT NULL`,
+          WHERE id=$1 AND user_id=$2 AND generation=$3 AND activated_at IS NOT NULL AND disconnected_at IS NULL`,
         [grant.id, userId, generation]);
         if (!active.rowCount) return;
       } else {
@@ -128,7 +142,7 @@ export class ConsentStore {
   }
 
   /** Call only for authenticated private-chat disconnect/block updates, never unblock. */
-  async revoke(userId: string, updateId: number): Promise<boolean> {
+  async revoke(userId: string, updateId: number, disconnected = false): Promise<boolean> {
     return this.transaction(async client => {
       await this.lockUser(client, userId);
       const inserted = await client.query(`INSERT INTO website_consent_revocations(update_id,user_id)
@@ -136,8 +150,9 @@ export class ConsentStore {
       if (!inserted.rowCount) return false;
       // Every distinct block/disconnect revokes, including delayed older events.
       // Duplicates cannot fence a later reconnection a second time.
-      await client.query(`UPDATE website_consent_users SET generation=generation+1,revoked_at=now()
-        WHERE user_id=$1`, [userId]);
+      await client.query(`UPDATE website_consent_users SET generation=generation+1,revoked_at=now(),
+        disconnect_generation=CASE WHEN $2 THEN generation+1 ELSE disconnect_generation END
+        WHERE user_id=$1`, [userId, disconnected]);
       return true;
     });
   }

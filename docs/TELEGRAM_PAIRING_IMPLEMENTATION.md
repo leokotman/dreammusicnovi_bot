@@ -1,5 +1,12 @@
 # Telegram pairing implementation checkpoint
 
+The current release requirement is a durable website database connection that
+survives browser and device changes and ends on explicit website or bot
+disconnect. Verify website identity to restore the link on another device.
+Browser-bound proofs below describe in-flight attempts and historical
+implementation checkpoints. See the website repository's
+`docs/TELEGRAM_CONNECTION_SIMPLIFICATION_PLAN.md` for acceptance criteria.
+
 Updated: 2026-11-16. Implementation started; visitor pairing is not activated.
 Authoritative design: website repository `docs/TELEGRAM_CONNECTION_SIMPLIFICATION_PLAN.md`.
 
@@ -307,3 +314,21 @@ Official references: [webhooks](https://core.telegram.org/bots/api#setwebhook),
   synthetic data and mocked external transport; it was stopped afterward. No
   runtime database, migration, credential, webhook registration, deployment,
   commit, push or staging-index change. Pairing remains disabled by default.
+
+## Verified website account links (2026-11-29)
+
+The website now owns the persistent link and binds it to the verified customer
+record. The bot continues to accept `/connect` and asks the visitor to return to
+the form to finish pairing. `/disconnect` records an explicit account-wide
+disconnect watermark before acknowledging success. Blocks continue to revoke
+delivery consent while preserving the website link.
+
+Apply `004_website_link_disconnect.sql` to the verified isolated bot database
+before running the updated bot. It adds the explicit disconnect watermark and
+an exact-grant disconnect timestamp. The authenticated POST APIs
+`/api/website/consent/link-status` and `/api/website/consent/link-disconnect`
+accept `{ consent }` and return `{ version: 1, disconnected }`. Website-side
+disconnect fences the exact grant, including queued visitor deliveries. The
+website reconciles Telegram-side disconnects on the next link read. Keep the
+stored tombstones and deploy the compatible website only after the bot API
+and migration are available.

@@ -63,7 +63,7 @@ export function pairingMiddleware(deps: Dependencies): MiddlewareFn<Context> {
       const userId = privateUser(ctx.from, ctx.chat);
       if (!userId) { await ctx.reply("Отключить сайт можно только в личном чате с ботом."); return; }
       // Do not acknowledge success or swallow a failed write; retry the authenticated update.
-      await deps.consent().revoke(userId, updateId);
+      await deps.consent().revoke(userId, updateId, true);
       await ctx.reply("Сайт отключён. Новые подтверждения заявок не будут отправляться. Уже отправленные сообщения и заявки сохраняются. Чтобы подключиться снова, создайте новую ссылку на сайте. Сообщение, которое уже отправлялось, ещё может прийти.");
       return;
     }
@@ -91,7 +91,7 @@ export function pairingMiddleware(deps: Dependencies): MiddlewareFn<Context> {
       return;
     }
     if (attempt.startsWith(DIRECT_PAIRING_PREFIX)) {
-      await ctx.reply("Telegram подключён. Вернитесь к форме на сайте. Подключение позволяет боту присылать подтверждение и детали новых заявок. Отключить сайт: /disconnect");
+      await ctx.reply("Вернитесь к форме на сайте, чтобы завершить подключение Telegram. Подключение позволяет боту присылать подтверждение и детали новых заявок. Отключить сайт: /disconnect");
       return;
     }
     // Never include form details or a return link. Sending failure remains retryable.

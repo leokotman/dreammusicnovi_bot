@@ -19,7 +19,7 @@ describe("authenticated Telegram pairing middleware", () => {
     const context = ctx("/connect@EXAMPLE_BOT " + direct);
     await handle(context, next);
     expect(start).toHaveBeenCalledWith(direct, { from: context.from, chat: context.chat });
-    expect(context.reply).toHaveBeenCalledWith(expect.stringContaining("Telegram подключён"));
+    expect(context.reply).toHaveBeenCalledWith(expect.stringContaining("завершить подключение Telegram"));
     expect(next).not.toHaveBeenCalled();
   });
   it("offers the same paste prompt from the menu and plain /connect", async () => {
@@ -90,16 +90,16 @@ describe("authenticated Telegram pairing middleware", () => {
   });
   it("revokes command/menu actions using update identity even without a username", async () => {
     const command = ctx("/disconnect", { from: { id: 123, is_bot: false } }); await handle(command, next);
-    expect(revoke).toHaveBeenCalledWith("123", 100); expect(command.reply).toHaveBeenCalledWith(expect.stringContaining("Сайт отключён"));
+    expect(revoke).toHaveBeenCalledWith("123", 100, true); expect(command.reply).toHaveBeenCalledWith(expect.stringContaining("Сайт отключён"));
     const callback = ctx(undefined, { update: { update_id: 101, callback_query: { data: DISCONNECT } } }); await handle(callback, next);
-    expect(callback.answerCbQuery).toHaveBeenCalledTimes(1); expect(revoke).toHaveBeenLastCalledWith("123", 101);
+    expect(callback.answerCbQuery).toHaveBeenCalledTimes(1); expect(revoke).toHaveBeenLastCalledWith("123", 101, true);
     expect(next).not.toHaveBeenCalled(); expect(start).not.toHaveBeenCalled();
   });
   it("still revokes when Telegram can no longer acknowledge an old callback query", async () => {
     const context = ctx(undefined, { update: { update_id: 101, callback_query: { data: DISCONNECT } } });
     (context.answerCbQuery as jest.Mock).mockRejectedValue(new Error("query too old with private data"));
     await handle(context, next);
-    expect(revoke).toHaveBeenCalledWith("123", 101);
+    expect(revoke).toHaveBeenCalledWith("123", 101, true);
     expect(context.reply).toHaveBeenCalledWith(expect.stringContaining("Сайт отключён"));
   });
   it("does not expose a disabled control or revoke a forged/nonprivate identity", async () => {
