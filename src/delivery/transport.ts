@@ -11,13 +11,13 @@ export async function publish(config: DeliveryConfig, jobId: string, delaySecond
   if (!response.ok) throw new Error("queue-unavailable");
 }
 
-export async function send(config: DeliveryConfig, destination: string, text: string, attempt: number): Promise<Outcome> {
+export async function send(config: DeliveryConfig, destination: string, text: string, attempt: number, timeoutMs = 5000): Promise<Outcome> {
   const retry = () => Math.min(3600, 15 * 2 ** Math.min(attempt - 1, 8) + Math.floor(Math.random() * 10));
   try {
     const response = await fetch(`https://api.telegram.org/bot${config.botToken}/sendMessage`, {
       method: "POST", headers: { "content-type": "application/json" },
       body: JSON.stringify({ chat_id: destination, text, link_preview_options: { is_disabled: true } }),
-      signal: AbortSignal.timeout(5000), redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs), redirect: "error",
     });
     const body = await response.json() as { ok?: boolean; result?: { message_id?: number }; error_code?: number; description?: string; parameters?: { retry_after?: number } };
     if (response.ok && body.ok === true && Number.isSafeInteger(body.result?.message_id)) return { messageId: body.result!.message_id! };

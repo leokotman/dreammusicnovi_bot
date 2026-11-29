@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "crypto";
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { ApiError, jobId, object, validateEvent, validateGrant } from "./contract";
 import { DeliveryService } from "./service";
+import { send } from "./transport";
 import { DeliveryConfig } from "./config";
 
 export type Operation = "accept" | "status" | "process" | "recover" | "consent-check" | "consent-activate" | "link-status" | "link-disconnect";
@@ -57,7 +58,11 @@ export function createHandler(operation: Operation, config: () => DeliveryConfig
       }
       if (operation === "link-status" || operation === "link-disconnect") {
         const grant = validateGrant(object(value, ["consent"]).consent);
-        if (operation === "link-disconnect") await active.consent.disconnectGrant(grant);
+        if (operation === "link-disconnect" && await active.consent.disconnectGrant(grant)) {
+          // This acknowledges the explicit action after revocation has committed.
+          const result = await send(settings, grant.userId, "Сайт отключён. Новые подтверждения заявок не будут отправляться.", 1, 2500);
+          if ("error" in result) console.warn("telegram-disconnect-acknowledgment-failed", { error: result.error });
+        }
         return res.status(200).json({ version: 1, disconnected: await active.consent.isDisconnected(grant) });
       }
       if (operation === "consent-check") {

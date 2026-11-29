@@ -108,9 +108,13 @@ export class ConsentStore {
     return !result.rowCount;
   }
 
-  async disconnectGrant(grant: ConsentGrant): Promise<void> {
-    await this.pool.query(`UPDATE website_consent_grants SET disconnected_at=coalesce(disconnected_at,now())
-      WHERE id=$1 AND user_id=$2 AND generation=$3`, [grant.id, grant.userId, grant.generation]);
+  async disconnectGrant(grant: ConsentGrant): Promise<boolean> {
+    const result = await this.pool.query(`UPDATE website_consent_grants g SET disconnected_at=now()
+      FROM website_consent_users u
+      WHERE g.id=$1 AND g.user_id=$2 AND g.generation=$3 AND g.disconnected_at IS NULL
+      AND u.user_id=g.user_id AND g.generation >= u.disconnect_generation
+      RETURNING g.id`, [grant.id, grant.userId, grant.generation]);
+    return !!result.rowCount;
   }
 
   async isDisconnected(grant: ConsentGrant): Promise<boolean> {

@@ -1,3 +1,5 @@
+import { send } from "../transport";
+jest.mock("../transport", () => ({ send: jest.fn() }));
 import type { VercelRequest, VercelResponse } from "@vercel/node";
 import { authenticated, createHandler, Operation } from "../http";
 import { ApiError } from "../contract";
@@ -97,8 +99,23 @@ describe("authenticated website API", () => {
     active.consent.isDisconnected.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     expect((await call("link-status", { body: { consent: grant } })).body).toEqual({ version: 1, disconnected: false });
     expect(active.consent.disconnectGrant).not.toHaveBeenCalled();
+    active.consent.disconnectGrant.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    active.consent.isDisconnected.mockResolvedValue(true);
+    jest.mocked(send).mockResolvedValueOnce({ messageId: 1 });
     expect((await call("link-disconnect", { body: { consent: grant } })).body).toEqual({ version: 1, disconnected: true });
     expect(active.consent.disconnectGrant).toHaveBeenCalledWith(grant);
+    expect(send).toHaveBeenCalledWith(config, grant.userId, expect.stringContaining("Сайт отключён"), 1, 2500);
+    expect((await call("link-disconnect", { body: { consent: grant } })).status).toBe(200);
+    expect(send).toHaveBeenCalledTimes(1);
+
+    const logger = jest.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      active.consent.disconnectGrant.mockResolvedValueOnce(true);
+      jest.mocked(send).mockResolvedValueOnce({ error: "telegram-403", blocked: true });
+      expect((await call("link-disconnect", { body: { consent: grant } })).body).toEqual({ version: 1, disconnected: true });
+      expect(logger).toHaveBeenCalledWith("telegram-disconnect-acknowledgment-failed", { error: "telegram-403" });
+    } finally { logger.mockRestore(); }
+
   });
   it("authenticates consent interfaces and activates only the exact durable grant", async () => {
     const grant = { id: event.eventId, userId: event.telegramUserId, generation: "0" };
